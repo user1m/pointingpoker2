@@ -69,11 +69,25 @@ export const wsHooks = {
           return
         }
 
+        // Check if this player is already in a room (prevents duplicates on reconnect)
+        const existingRoomId = peerRooms.get(playerId)
+        if (existingRoomId) {
+          const room = getRoomById(existingRoomId)
+          if (room) {
+            // Player already in room, just send current state
+            sendTo(playerId, {
+              type: 'ROOM_STATE',
+              payload: { room: toRoomDTO(room), playerId },
+            })
+            break
+          }
+        }
+
         // Check if this player is reconnecting within the grace period
         const reconnectionData = tryReconnectPlayer(playerId)
         if (reconnectionData) {
-          const { roomId: existingRoomId, player } = reconnectionData
-          const room = getRoomById(existingRoomId)
+          const { roomId: gracePeriodRoomId, player } = reconnectionData
+          const room = getRoomById(gracePeriodRoomId)
           if (room) {
             // Player reconnected within grace period - restore their session
             peerRooms.set(playerId, room.id)
@@ -81,7 +95,7 @@ export const wsHooks = {
               type: 'ROOM_STATE',
               payload: { room: toRoomDTO(room), playerId },
             })
-            // Notify others that player is back
+            // Notify others that player is back (using PLAYER_STATUS, not PLAYER_JOINED)
             broadcastToRoom(room.id, {
               type: 'PLAYER_STATUS',
               payload: { playerId, isActive: true },
@@ -193,6 +207,11 @@ export const wsHooks = {
 
         const votes = revealVotes(room)
         broadcastToRoom(roomId, { type: 'VOTES_REVEALED', payload: { votes } })
+
+        // Stop music when votes are revealed
+        if (room.musicPlaying) {
+          setMusicPlaying(room, false)
+        }
         break
       }
 
@@ -210,6 +229,11 @@ export const wsHooks = {
         resetRound(room)
         broadcastToRoom(roomId, { type: 'ROUND_RESET', payload: {} })
         scheduleAttentionCheck(roomId)
+
+        // Stop music when new round starts
+        if (room.musicPlaying) {
+          setMusicPlaying(room, false)
+        }
         break
       }
 
